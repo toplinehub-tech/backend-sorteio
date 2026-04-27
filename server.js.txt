@@ -1,0 +1,109 @@
+import express from "express";
+import cron from "node-cron";
+import fetch from "node-fetch";
+import cors from "cors";
+import { createClient } from "@supabase/supabase-js";
+
+const app = express();
+app.use(express.json());
+app.use(cors());
+
+// 🔐 suas chaves (vamos configurar depois no Render)
+const supabase = createClient(
+  process.env.SUPABASE_URL,
+  process.env.SUPABASE_KEY
+);
+
+// 🔥 regra de vencido (corrigida)
+function isVencido(data) {
+  if (!data) return false;
+
+  const d = new Date(data);
+  if (isNaN(d)) return false;
+
+  const hoje = new Date();
+  hoje.setHours(0,0,0,0);
+  d.setHours(0,0,0,0);
+
+  return d < hoje;
+}
+
+// 🎯 sorteio
+async function distribuirTarefas() {
+  const { data, error } = await supabase
+    .from("distribuicao_tarefas")
+    .select("*");
+
+  if (error) {
+    console.log(error);
+    return;
+  }
+
+  const vencidas = data.filter(t => isVencido(t.data));
+
+  if (vencidas.length === 0) {
+    console.log("Nenhuma tarefa vencida");
+    return;
+  }
+
+  const usuarios = ["user1", "user2", "user3"]; // depois ajustamos
+
+  for (let tarefa of vencidas) {
+    const usuario =
+      usuarios[Math.floor(Math.random() * usuarios.length)];
+
+    await supabase
+      .from("distribuicao_tarefas")
+      .update({ responsavel: usuario })
+      .eq("id", tarefa.id);
+  }
+
+  console.log("Sorteio feito!");
+}
+
+// ⏰ roda automático
+cron.schedule("0 7 * * 1-5", () => {
+  console.log("Executando sorteio automático...");
+  distribuirTarefas();
+});
+
+// 🔘 rota manual (se quiser testar)
+app.post("/sortear", async (req, res) => {
+  await distribuirTarefas();
+  res.send("OK");
+});
+
+// 🤖 ChatGPT
+app.post("/ia/chatgpt", async (req, res) => {
+  const r = await fetch("https://api.openai.com/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${process.env.OPENAI_KEY}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model: "gpt-4o-mini",
+      messages: [{ role: "user", content: req.body.msg }],
+    }),
+  });
+
+  res.json(await r.json());
+});
+
+// 🤖 Gemini
+app.post("/ia/gemini", async (req, res) => {
+  const r = await fetch(
+    `https://generativelanguage.googleapis.com/v1/models/gemini-pro:generateContent?key=${process.env.GEMINI_KEY}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: req.body.msg }] }],
+      }),
+    }
+  );
+
+  res.json(await r.json());
+});
+
+app.listen(3000, () => console.log("Servidor rodando"));
